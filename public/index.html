@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AVICO</title>
+  <style>
+    :root{font-family:Tahoma,Arial,sans-serif;color:#15304a;background:#dcebfa}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:
+      radial-gradient(circle at 12% 8%,rgba(255,255,255,.95),transparent 24%),
+      radial-gradient(circle at 88% 18%,rgba(111,180,255,.38),transparent 28%),
+      linear-gradient(145deg,#edf7ff 0%,#bcdaf4 48%,#eaf5ff 100%);
+      background-attachment:fixed}
+    header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;
+      background:rgba(255,255,255,.58);border-bottom:1px solid rgba(255,255,255,.72);
+      backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 8px 28px rgba(65,139,205,.12)}
+    header strong{font-size:22px;color:#116da6;letter-spacing:1px}
+    main{max-width:900px;margin:24px auto;padding:0 16px}
+    .card{background:rgba(255,255,255,.48);border:1px solid rgba(255,255,255,.78);border-radius:18px;padding:20px;margin-bottom:16px;
+      box-shadow:0 14px 38px rgba(74,135,184,.16);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+    input,select,button{font:inherit} input,select{width:100%;padding:11px 12px;margin:6px 0;border:1px solid rgba(91,155,207,.28);border-radius:10px;background:rgba(255,255,255,.72);color:#15304a;outline:none}
+    input:focus,select:focus{border-color:#42a5e8;box-shadow:0 0 0 3px rgba(66,165,232,.14)}
+    button{padding:10px 16px;border:1px solid rgba(255,255,255,.5);border-radius:10px;background:linear-gradient(135deg,#55b7ed,#247ac4);color:#fff;cursor:pointer;
+      box-shadow:0 8px 18px rgba(36,122,196,.22)} button:hover{filter:brightness(1.05)} button:disabled{opacity:.55}
+    .hidden{display:none}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+    table{width:100%;border-collapse:collapse} th,td{padding:10px;border-bottom:1px solid rgba(117,169,211,.18);text-align:right}
+    .error{color:#b42318}.ok{color:#087443}.tabs button{margin-left:6px;background:#edf3fb;color:#17324d}
+    #toast{position:fixed;bottom:20px;right:20px;background:#17202a;color:#fff;padding:12px 16px;border-radius:8px}
+  </style>
+</head>
+<body>
+  <header><strong>AVICO</strong><button id="logout" class="hidden">خروج</button></header>
+  <main>
+    <section id="auth" class="card">
+      <div class="tabs"><button id="showLogin">ورود</button><button id="showRegister">ثبت‌نام</button></div>
+      <form id="authForm">
+        <label>نام کاربری<input name="username" autocomplete="username" minlength="3" maxlength="32" required></label>
+        <label>رمز عبور<input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="1024" required></label>
+        <button id="authSubmit">ورود</button>
+      </form>
+    </section>
+    <section id="app" class="hidden">
+      <div class="grid">
+        <div class="card"><strong>نرخ فعلی</strong><div id="rate">—</div></div>
+        <form id="orderForm" class="card">
+          <strong>سفارش جدید</strong>
+          <label>مقدار USDT<input name="amount" type="number" min="1" max="100000" step="0.01" required></label>
+          <button>ساخت سفارش</button>
+        </form>
+      </div>
+      <section class="card"><h3>سفارش‌های من</h3><div id="orders"></div></section>
+      <section class="card">
+        <h3>کارت‌های من</h3>
+        <form id="cardForm" class="grid">
+          <input name="holderName" placeholder="نام صاحب کارت" maxlength="80" required>
+          <input name="cardNumber" inputmode="numeric" autocomplete="cc-number" placeholder="شماره کارت (۱۶ رقم)" maxlength="19" required>
+          <button>ثبت کارت</button>
+        </form>
+        <div id="cards"></div>
+      </section>
+      <section id="admin" class="card hidden">
+        <h3>مدیریت</h3>
+        <form id="rateForm" class="grid"><input name="rate" type="number" min="1" step="1" required><button>ثبت نرخ</button></form>
+        <button id="exportCards" type="button">خروجی اکسل کارت‌ها</button>
+        <div id="adminCards" style="margin-top:12px"></div>
+        <div id="adminOrders"></div>
+      </section>
+    </section>
+  </main>
+  <div id="toast" class="hidden" role="alert"></div>
+  <script>
+    'use strict';
+    const $ = s => document.querySelector(s);
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const state = { token: localStorage.getItem('avico_token') || '', user: null, mode: 'login' };
+    let toastTimer;
+    function toast(text, error=false){const el=$('#toast');el.textContent=text;el.style.background=error?'#b42318':'#17202a';el.classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.add('hidden'),4000)}
+    async function api(path, options={}) {
+      const headers = {'Content-Type':'application/json', ...(options.headers||{})};
+      if (state.token) headers.Authorization = 'Bearer ' + state.token;
+      let res;
+      try { res=await fetch(path,{...options,headers,credentials:'same-origin'}); }
+      catch { throw new Error('اتصال به سرور برقرار نشد.'); }
+      let data={};
+      try{data=await res.json()}catch{}
+      if (res.status===401 && state.token) logout();
+      if (!res.ok) throw new Error(data.error||'خطای سرور');
+      return data;
+    }
+    function logout(){state.token='';state.user=null;localStorage.removeItem('avico_token');$('#app').classList.add('hidden');$('#auth').classList.remove('hidden');$('#logout').classList.add('hidden')}
+    function setMode(mode){state.mode=mode;$('#authSubmit').textContent=mode==='login'?'ورود':'ثبت‌نام';const p=$('#authForm input[type="password"]');if(p)p.autocomplete=mode==='login'?'current-password':'new-password'}
+    $('#showLogin').onclick=()=>setMode('login'); $('#showRegister').onclick=()=>setMode('register');
+    $('#authForm').onsubmit=async e=>{
+      e.preventDefault();const fd=new FormData(e.target),body={username:fd.get('username'),password:fd.get('password')};
+      try{
+        if(state.mode==='register'){await api('/api/register',{method:'POST',body:JSON.stringify(body)});toast('ثبت‌نام انجام شد');setMode('login')}
+        else{const data=await api('/api/login',{method:'POST',body:JSON.stringify(body)});state.token=data.token;state.user=data.user;localStorage.setItem('avico_token',state.token);await enter()}
+      }catch(err){toast(err.message,true)}
+    };
+    $('#logout').onclick=()=>{api('/api/logout',{method:'POST'}).finally(logout)};
+    async function loadRate(){try{const d=await api('/api/rate');$('#rate').textContent=Number(d.rate).toLocaleString('fa-IR')+' تومان'}catch(err){toast(err.message,true)}}
+    async function loadOrders(){
+      try{
+        const rows=await api('/api/orders/my');
+        if(!rows.length){$('#orders').innerHTML='<p>سفارشی نیست.</p>';return}
+        $('#orders').innerHTML='<table><thead><tr><th>شناسه</th><th>مقدار</th><th>وضعیت</th></tr></thead><tbody>'+rows.map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(o.amount)+' USDT</td><td>'+esc(o.status)+'</td></tr>').join('')+'</tbody></table>';
+      }catch(err){toast(err.message,true)}
+    }
+    async function loadAdmin(){
+      try{const rows=await api('/api/admin/orders');
+        $('#adminOrders').innerHTML='<table><thead><tr><th>شناسه</th><th>کاربر</th><th>مقدار</th><th>وضعیت</th></tr></thead><tbody>'+rows.map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(o.username)+'</td><td>'+esc(o.amount)+' USDT</td><td>'+esc(o.status)+'</td></tr>').join('')+'</tbody></table>';
+      }catch(err){toast(err.message,true)}
+    }
+    async function loadCards(){
+      try{
+        const rows=await api('/api/cards/my');
+        if(!rows.length){$('#cards').innerHTML='<p>کارتی ثبت نشده است.</p>';return}
+        $('#cards').innerHTML='<table><thead><tr><th>نام صاحب کارت</th><th>شماره</th><th>عملیات</th></tr></thead><tbody>'+rows.map(c=>'<tr><td>'+esc(c.holderName)+'</td><td>'+esc(c.masked)+'</td><td><button type="button" data-delete-card="'+esc(c.id)+'">حذف</button></td></tr>').join('')+'</tbody></table>';
+        document.querySelectorAll('[data-delete-card]').forEach(button=>{
+          button.onclick=async()=>{
+            if(!confirm('این کارت حذف شود؟'))return;
+            try{await api('/api/cards/'+encodeURIComponent(button.dataset.deleteCard),{method:'DELETE'});toast('کارت حذف شد');loadCards()}catch(err){toast(err.message,true)}
+          }
+        });
+      }catch(err){toast(err.message,true)}
+    }
+    async function loadAdminCards(){
+      try{
+        const rows=await api('/api/admin/cards');
+        if(!rows.length){$('#adminCards').innerHTML='<p>کارتی ثبت نشده است.</p>';return}
+        $('#adminCards').innerHTML='<table><thead><tr><th>کاربر</th><th>نام صاحب کارت</th><th>شماره کارت</th><th>کپی</th></tr></thead><tbody>'+rows.map(c=>{
+          return '<tr><td>'+esc(c.username)+'</td><td>'+esc(c.holderName)+'</td><td>'+esc(c.masked)+'</td><td><button type="button" data-copy-card="'+esc(c.id)+'">کپی</button></td></tr>';
+        }).join('')+'</tbody></table>';
+        document.querySelectorAll('[data-copy-card]').forEach(button=>{
+          button.onclick=async()=>{
+            try{
+              const data=await api('/api/admin/cards/'+encodeURIComponent(button.dataset.copyCard)+'/copy',{method:'POST'});
+              await navigator.clipboard.writeText(data.cardNumber);toast('شماره کارت کپی شد');
+            }catch(err){toast(err.message,true)}
+          }
+        });
+      }catch(err){toast(err.message,true)}
+    }
+    $('#cardForm').onsubmit=async e=>{
+      e.preventDefault();const fd=new FormData(e.target);
+      try{
+        await api('/api/cards',{method:'POST',body:JSON.stringify({holderName:fd.get('holderName'),cardNumber:fd.get('cardNumber')})});
+        toast('کارت ثبت شد');e.target.reset();loadCards();
+      }catch(err){toast(err.message,true)}
+    };
+    $('#exportCards').onclick=async()=>{
+      try{
+        const headers={Authorization:'Bearer '+state.token};
+        const res=await fetch('/api/admin/cards/export',{headers});
+        if(!res.ok)throw new Error('خطا در ساخت فایل اکسل');
+        const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');
+        a.href=url;a.download='avico-cards.csv';a.click();URL.revokeObjectURL(url);toast('فایل اکسل آماده شد');
+      }catch(err){toast(err.message,true)}
+    };
+    $('#orderForm').onsubmit=async e=>{
+      e.preventDefault();const amount=Number(new FormData(e.target).get('amount'));
+      try{const o=await api('/api/orders/create',{method:'POST',body:JSON.stringify({amount})});toast('سفارش '+o.orderId+' ساخته شد');loadOrders()}catch(err){toast(err.message,true)}
+    };
+    $('#rateForm').onsubmit=async e=>{
+      e.preventDefault();const rate=Number(new FormData(e.target).get('rate'));
+      try{await api('/api/admin/rate',{method:'POST',body:JSON.stringify({rate})});toast('نرخ ثبت شد');loadRate()}catch(err){toast(err.message,true)}
+    };
+    async function enter(){
+      $('#auth').classList.add('hidden');$('#app').classList.remove('hidden');$('#logout').classList.remove('hidden');
+      try{state.user=await api('/api/me')}catch(err){logout();return}
+      await loadRate();await loadOrders();await loadCards();
+      if(state.user&&state.user.role==='operator'){$('#admin').classList.remove('hidden');await loadAdmin();await loadAdminCards()}
+    }
+    if(state.token){enter()}
+  </script>
+</body>
+</html>
